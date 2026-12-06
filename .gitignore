@@ -1,0 +1,9 @@
+out/
+__pycache__/
+*.pyc
+.DS_Store
+
+# 本地规范文件：只在本机使用，不提交
+.agents/
+AGENTS.md
+docs/
