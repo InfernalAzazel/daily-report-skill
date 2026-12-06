@@ -1,40 +1,20 @@
 # 📅 每日简报（Daily Report Skill）
 
-抓 3 类内容 → AI 总结成中文 → 输出 **Markdown** 或 **适合微信群聊的纯文本**。
+抓 3 类内容 → AI 总结成中文 → 输出一张**科技感 PNG 日报海报**（默认，直接发微信群），或 **Markdown** 归档。
 
 - **国内热点**：抽屉新热榜（RSS）
 - **国际热点**：联合早报·国际（RSS）
 - **GitHub 热门**：Trending 按语言分类
 
-脚本负责采集和输出；**总结与翻译由运行该技能的 AI 完成**，脚本不调用任何大模型接口，也不需要任何第三方包。
+脚本负责采集和输出；**总结与翻译由运行该技能的 AI 完成**，脚本不调用任何大模型接口。采集与 Markdown 只用标准库，PNG 由程序生成 SVG 后经 CairoSVG 栅格化。
 
 ## 效果预览
 
-微信群聊文本（`-f wx`，默认）：
+默认输出（`render`）是 1080px 浅色科技感 PNG，直接发微信群：
 
-```
-📅 12月6日 周日 · 每日简报
-共 24 条 · 13:23 更新
-
-🔥 国内热点
-
-1. 中国电科公开车载高能微波武器
-　维和涂装的 8×8 底盘，可高机动部署高能微波武器系统。
-
-2. 马航 MH370 重启搜寻
-　马来西亚政府与搜寻公司签 7000 万美元对赌协议，找到残片才付费。
-
-🌍 国际热点
-
-9. 美中情局局长：普京短期内无意就俄乌战争寻求外交解决方案
-　拉特克利夫认为普京至少要等到明年春季才可能考虑外交途径。
-
-💻 GitHub · TypeScript
-
-15. Infisical/infisical
-　开源密钥与配置管理平台。
-　今日 +499 stars
-```
+- 浅色 HUD 风格：白卡、渐变日期、扫描雷达、网格底纹、栏目配色、编号卡片、页脚条码
+- 国内热点用玫红、国际热点用天蓝、GitHub 用紫色；GitHub 条目按语言打标签
+- 同时保留 `out/daily-report-YYYY-MM-DD.svg`，可直接用浏览器或矢量工具打开调样式
 
 Markdown（`-f md`）：
 
@@ -46,8 +26,6 @@ Markdown（`-f md`）：
 1. **[马航 MH370 重启搜寻](https://…)**
 > 马来西亚政府与搜寻公司签 7000 万美元对赌协议，找到残片才付费。
 ```
-
-微信群聊里 HTML 和 Markdown 都不会渲染，所以 `wx` 只输出纯文本：栏目用 emoji 开头，摘要用全角空格缩进，条目间空一行。
 
 ## 资讯源
 
@@ -65,9 +43,10 @@ Markdown（`-f md`）：
 daily-report-skill/
 ├── SKILL.md                 # 技能定义：流程 + AI 总结契约
 ├── README.md                # 本文件
+├── requirements.txt         # cairosvg（PNG 依赖）
 ├── docs/project-facts.md    # 项目事实：命令、门禁、环境
-├── scripts/daily-report.py  # 全部实现（仅标准库）
-└── out/                     # 生成物（raw / digest / md / html），git 忽略
+├── scripts/daily-report.py  # 采集 / 校验 / Markdown / SVG 海报 / CairoSVG
+└── out/                     # 生成物（raw / digest / md / svg / png），git 忽略
 ```
 
 ## 使用方式
@@ -78,7 +57,7 @@ daily-report-skill/
 
 ```bash
 python3 scripts/daily-report.py collect
-# -> out/raw-2026-12-06.json（32 条，原语言）
+# -> out/raw-2026-12-06.json（约 24 条，原语言）
 ```
 
 ### 2. 交给 AI 总结
@@ -88,12 +67,12 @@ python3 scripts/daily-report.py collect
 ### 3. 输出
 
 ```bash
-python3 scripts/daily-report.py render out/digest-2026-12-06.json          # 微信群聊文本（默认）
-python3 scripts/daily-report.py render out/digest-2026-12-06.json -f wx    # 同上
+python3 scripts/daily-report.py render out/digest-2026-12-06.json          # 科技感 PNG（默认）
+python3 scripts/daily-report.py render out/digest-2026-12-06.json -f png   # 同上
 python3 scripts/daily-report.py render out/digest-2026-12-06.json -f md    # Markdown
 ```
 
-- `wx` → `out/daily-report-2026-12-06.txt`：纯文本，直接复制到微信群发送；不带链接、不带 Markdown 符号。
+- `png` → `out/daily-report-2026-12-06.png`：1080px 宽的全页长图，直接发微信群；同目录保留同名 `.svg`，方便调样式或重新栅格化。
 - `md` → `out/daily-report-2026-12-06.md`：通用 Markdown，可推到其他渠道或存档。
 
 `render` 也接受 `raw-*.json`，用于跳过 AI 步骤做样式自检。
@@ -104,19 +83,37 @@ python3 scripts/daily-report.py render out/digest-2026-12-06.json -f md    # Mar
 0 8 * * * cd /path/to/daily-report-skill && python3 scripts/daily-report.py collect
 ```
 
-采集后由 agent 读 `out/raw-*.json` 写 `out/digest-*.json`，再执行 `render … -f wx`。
+采集后由 agent 读 `out/raw-*.json` 写 `out/digest-*.json`，再执行 `render …`（默认输出 PNG）。
 
 ## 运行要求
 
 - Python 3.9+
-- **零第三方依赖** —— 只用标准库
+- `collect` / `-f md` 只用标准库
+- 默认的 PNG 输出需要 [CairoSVG](https://cairosvg.org/) 与系统 libcairo：
+
+```bash
+python3 -m pip install -r requirements.txt   # cairosvg
+brew install cairo                           # macOS 需要 libcairo
+```
+
+如果 Python 是系统/uv 管理环境，建议先建虚拟环境：
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python scripts/daily-report.py render out/digest-2026-12-06.json
+```
+
+脚本会自动探测 macOS 上 Homebrew 的 libcairo；不需要浏览器或 Node.js。
+
 - 需要一个 AI（agent）做第 2 步的总结/翻译
 
 ## 性能
 
-- 采集 4 个源并发进行，约 1~3 秒
-- 渲染是纯字符串拼接，毫秒级
-- 一天 32 条的群聊文本约 1400~2500 字，一条消息发得完
+- 采集 3 个源并发进行，约 1~3 秒
+- SVG 生成是纯字符串拼接，毫秒级
+- CairoSVG 栅格化约 1 秒
+- 一天 24~32 条的长图为 1080×约 5100px
 
 ## 自定义
 
@@ -129,5 +126,5 @@ github = get_github_trending(10)      # GitHub 热门
 ```
 
 - 换源：改 `CHINA_HOT_FEED` / `WORLD_HOT_FEED`（AnyFeeder 上任意 RSS 地址）
-- 群聊版式：`render_chat()`；栏目 emoji 在 `GROUP_ICONS`（🔥/🌍/💻）
 - Markdown 版式：`render_markdown()`
+- 海报版式：`render_poster_svg()` 及各 `_header_svg` / `_row_svg` / `_panel_svg`；栏目配色在 `SECTION_ACCENTS`，图标在 `_ICON_PATHS`

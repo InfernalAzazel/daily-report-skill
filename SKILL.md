@@ -1,25 +1,28 @@
 ---
 name: daily-report
-description: Daily briefing for Chinese readers. Pulls domestic hot topics (抽屉新热榜), international hot news (联合早报·国际) and GitHub Trending grouped by language over RSS, has the AI summarize every item in Chinese, then outputs Markdown or a plain-text digest formatted for WeChat group chats. Use when the user asks for a 每日简报/每日资讯/早报, 国内热点, 国际热点, a GitHub trending digest, or a message to paste into a WeChat group. Triggers on "每日资讯", "每日简报", "早报", "国内热点", "国际热点", "GitHub 热门", "发群里".
+description: Daily briefing for Chinese readers. Pulls domestic hot topics (抽屉新热榜), international hot news (联合早报·国际) and GitHub Trending grouped by language over RSS, has the AI summarize every item in Chinese, then outputs a light tech-style 1080px PNG poster generated as SVG and rasterized with CairoSVG (the default, ready to post in a WeChat group) or Markdown. Use when the user asks for a 每日简报/每日资讯/早报, 国内热点, 国际热点, a GitHub trending digest, an image to post in a WeChat group, or a 日报海报/PNG 长图. Triggers on "每日资讯", "每日简报", "早报", "国内热点", "国际热点", "GitHub 热门", "发群里", "日报海报", "生成 PNG".
 ---
 
 # Daily Report Skill
 
-Three steps: **collect → AI summarizes into Chinese → output**. The script never calls an LLM or translation API, and has no third-party dependencies.
+Three steps: **collect → AI summarizes into Chinese → output**. The default output is a light tech-style PNG poster generated as SVG and rasterized with CairoSVG; collect and Markdown use only the Python standard library.
 
 ## Quick Start
 
 ```bash
-# 1. Collect 4 sources into raw JSON
+# 1. Collect 3 sources into raw JSON
 python3 scripts/daily-report.py collect
 # -> out/raw-YYYY-MM-DD.json
 
 # 2. AI step: read the raw JSON, write out/digest-YYYY-MM-DD.json (schema below)
 
 # 3. Output
-python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json        # WeChat group text (default)
+python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json        # 1080px tech poster (default)
+python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json -f png # same
 python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json -f md  # Markdown
 ```
+
+Install the PNG dependency once: `python3 -m pip install -r requirements.txt` (cairosvg), plus `brew install cairo` on macOS. The command writes `out/daily-report-YYYY-MM-DD.png` and keeps the intermediate `out/daily-report-YYYY-MM-DD.svg`.
 
 ## The summarize step (agent contract)
 
@@ -62,16 +65,17 @@ Rules:
 
 ## Output
 
-- **`wx`** — `out/daily-report-YYYY-MM-DD.txt`, plain text for a WeChat **group chat** (WeChat renders neither HTML nor Markdown): emoji section headers (🔥/📜/💬/💻), continuous 1…N numbering, summaries indented with a full-width space, one blank line between items, no links. Around 1,400–2,500 characters for 32 items — fits in a single message.
+- **`png`** — `out/daily-report-YYYY-MM-DD.png` (default), a 1080px-wide light tech poster ready to post in a WeChat group: dark gradient date on a soft light background, radar, grid background, white glass cards, per-section accent colors (国内 rose / 国际 sky / GitHub violet), numbered rows, source or language chips, total stars, and a barcode footer. The intermediate SVG at the same path is kept for style inspection. CairoSVG rasterizes the SVG to PNG; no browser is involved.
 - **`md`** — `out/daily-report-YYYY-MM-DD.md`, flat numbered list with section headings, titles linked to the original articles.
 
 ## Script Details
 
 **File:** `scripts/daily-report.py`
 
-- Standard library only — no pip install, no venv, no browser
+- Standard library only for collect + Markdown — no pip install, no venv
+- Default PNG path: `render_poster_svg()` builds the SVG (text measured with cairo for exact wrapping), then CairoSVG rasterizes it; fails loudly if cairosvg or libcairo is missing
 - `collect()` builds a typed `Report`; `report_to_dict()` / `report_from_dict()` handle the JSON boundary and validate agent-written input
-- 4 sources fetched concurrently, ~1–3 s; rendering is string concatenation
+- 3 sources fetched concurrently, ~1–3 s; SVG generation is string concatenation; CairoSVG rasterizes in about a second
 
 ## Customization
 
@@ -82,5 +86,5 @@ github = get_github_trending(10)
 ```
 
 - `CHINA_HOT_FEED` / `WORLD_HOT_FEED` — any RSS URL on AnyFeeder; swap them to change sources
-- Group-chat layout lives in `render_chat()`; section emoji are in `GROUP_ICONS` (🔥/🌍/💻)
 - Markdown shape lives in `render_markdown()`
+- Poster layout lives in `render_poster_svg()` and its `_header_svg` / `_row_svg` / `_panel_svg` helpers; accent colors in `SECTION_ACCENTS`, icons in `_ICON_PATHS`
