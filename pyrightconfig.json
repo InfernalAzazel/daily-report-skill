@@ -1,0 +1,6 @@
+{
+  "typeCheckingMode": "standard",
+  "reportUnannotatedClassAttribute": "error",
+  "reportImplicitOverride": "error",
+  "include": ["scripts"]
+}

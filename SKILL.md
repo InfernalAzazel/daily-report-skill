@@ -1,11 +1,11 @@
 ---
 name: daily-report
-description: Daily briefing for Chinese readers. Pulls domestic hot topics (抽屉新热榜), international hot news (联合早报·国际) and GitHub Trending grouped by language over RSS, has the AI summarize every item in Chinese, then outputs a light tech-style 1080px PNG poster generated as SVG and rasterized with CairoSVG (the default, ready to post in a WeChat group) or Markdown. Use when the user asks for a 每日简报/每日资讯/早报, 国内热点, 国际热点, a GitHub trending digest, an image to post in a WeChat group, or a 日报海报/PNG 长图. Triggers on "每日资讯", "每日简报", "早报", "国内热点", "国际热点", "GitHub 热门", "发群里", "日报海报", "生成 PNG".
+description: Daily briefing for Chinese readers. Pulls domestic hot topics (抽屉新热榜), international hot news (联合早报·国际) and GitHub Trending grouped by language over RSS, has the AI summarize every item in Chinese, then outputs a light tech-style 1080px PNG poster generated as SVG and rasterized by the host callback — the default, ready to post in a WeChat group — or Markdown. Use when the user asks for a 每日简报/每日资讯/早报, 国内热点, 国际热点, a GitHub trending digest, an image to post in a WeChat group, or a 日报海报/PNG 长图. Triggers on "每日资讯", "每日简报", "早报", "国内热点", "国际热点", "GitHub 热门", "发群里", "日报海报", "生成 PNG".
 ---
 
 # Daily Report Skill
 
-Three steps: **collect → AI summarizes into Chinese → output**. The default output is a light tech-style PNG poster generated as SVG and rasterized with CairoSVG; collect and Markdown use only the Python standard library.
+Three steps: **collect → AI summarizes into Chinese → output**. The default output is a light tech-style PNG poster generated as SVG; in wxpilot it is rasterized by the host `sb_render_poster` callback and sent as a WeChat image. Collect, SVG generation, and Markdown use only the Python standard library and run in stdlib-only sandboxes.
 
 ## Quick Start
 
@@ -16,13 +16,30 @@ python3 scripts/daily-report.py collect
 
 # 2. AI step: read the raw JSON, write out/digest-YYYY-MM-DD.json (schema below)
 
-# 3. Output
-python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json        # 1080px tech poster (default)
-python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json -f png # same
-python3 scripts/daily-report.py render out/digest-YYYY-MM-DD.json -f md  # Markdown
+# 3. Output inside wxpilot (PNG uses the host sb_render_poster callback)
+python3 scripts/daily-report.py render '<digest JSON>'
+python3 scripts/daily-report.py render '<digest JSON>' -f md --stdout
 ```
 
-Install the PNG dependency once: `python3 -m pip install -r requirements.txt` (cairosvg), plus `brew install cairo` on macOS. The command writes `out/daily-report-YYYY-MM-DD.png` and keeps the intermediate `out/daily-report-YYYY-MM-DD.svg`.
+PNG output is rendered by the host that provides the `sb_render_poster` callback (wxpilot); no third-party Python package is needed. The skill only generates SVG text plus Markdown/JSON with the standard library.
+
+## Running in a sandbox (stdlib only, read-only skill dir)
+
+Sandboxed runtimes such as wxpilot's eryx Python sandbox have CPython stdlib only: no pip, no `site-packages`, no native libcairo. wxpilot injects an async host callback `sb_render_poster(svg, name)` that rasterizes SVG and sends the PNG through its WeChat flow; the script detects it automatically, so no third-party package or writable output directory is needed:
+
+```bash
+# 1. Collect 3 sources, print raw JSON to stdout (no files written)
+python3 scripts/daily-report.py collect --stdout
+
+# 2. AI step: summarize into the digest JSON string (same schema as below)
+
+# 3. Render: default png calls the host sb_render_poster callback and prints JSON metadata
+python3 scripts/daily-report.py render '<digest JSON string>'
+# or Markdown to stdout
+python3 scripts/daily-report.py render '<digest JSON string>' -f md --stdout
+```
+
+`render` accepts a file path or an inline JSON string. PNG is rendered by the host `sb_render_poster` callback and sent as an image, and the callback result is printed as JSON (`name/width/height/bytes`). `--stdout` is only for `-f md`.
 
 ## The summarize step (agent contract)
 
@@ -65,17 +82,18 @@ Rules:
 
 ## Output
 
-- **`png`** — `out/daily-report-YYYY-MM-DD.png` (default), a 1080px-wide light tech poster ready to post in a WeChat group: dark gradient date on a soft light background, radar, grid background, white glass cards, per-section accent colors (国内 rose / 国际 sky / GitHub violet), numbered rows, source or language chips, total stars, and a barcode footer. The intermediate SVG at the same path is kept for style inspection. CairoSVG rasterizes the SVG to PNG; no browser is involved.
-- **`md`** — `out/daily-report-YYYY-MM-DD.md`, flat numbered list with section headings, titles linked to the original articles.
+- **`png`** — 1080px-wide light tech poster ready to post in a WeChat group: dark gradient date on a soft light background, radar, grid background, white glass cards, per-section accent colors (国内 rose / 国际 sky / GitHub violet), numbered rows, source or language chips, total stars, and a barcode footer. The host rasterizes the SVG to PNG and sends it; no browser is involved.
+- **`md`** — `out/daily-report-YYYY-MM-DD.md`, flat numbered list with section headings, titles linked to the original articles. With `--stdout` it prints the Markdown directly and writes no file.
 
 ## Script Details
 
-**File:** `scripts/daily-report.py`
+**Entry:** `scripts/daily-report.py`（只调用 `daily_report.main`）
 
-- Standard library only for collect + Markdown — no pip install, no venv
-- Default PNG path: `render_poster_svg()` builds the SVG (text measured with cairo for exact wrapping), then CairoSVG rasterizes it; fails loudly if cairosvg or libcairo is missing
+- Implementation lives in the `scripts/daily_report/` package, split by role: `models.py` (dataclasses + JSON contract), `sources.py` (RSS / GitHub scraping), `collect.py` (concurrent orchestration), `markdown_report.py`, `text_layout.py` (pure-Python width approximation / wrapping), `poster.py` (SVG layout), `cli.py`
+- Standard library only for collect + SVG generation + Markdown — no pip install, no venv
+- Default PNG path: `render_poster_svg()` builds the SVG with pure-Python width approximation, then the wxpilot host `sb_render_poster` callback rasterizes and sends it
 - `collect()` builds a typed `Report`; `report_to_dict()` / `report_from_dict()` handle the JSON boundary and validate agent-written input
-- 3 sources fetched concurrently, ~1–3 s; SVG generation is string concatenation; CairoSVG rasterizes in about a second
+- 3 sources fetched concurrently, ~1–3 s; SVG generation is string concatenation; host rasterization takes about a second
 
 ## Customization
 
@@ -85,6 +103,7 @@ world  = get_world_hot(6)             # 联合早报·国际
 github = get_github_trending(10)
 ```
 
-- `CHINA_HOT_FEED` / `WORLD_HOT_FEED` — any RSS URL on AnyFeeder; swap them to change sources
-- Markdown shape lives in `render_markdown()`
-- Poster layout lives in `render_poster_svg()` and its `_header_svg` / `_row_svg` / `_panel_svg` helpers; accent colors in `SECTION_ACCENTS`, icons in `_ICON_PATHS`
+- `CHINA_HOT_FEED` / `WORLD_HOT_FEED` in `scripts/daily_report/sources.py` — any RSS URL on AnyFeeder; swap them to change sources
+- Markdown shape lives in `render_markdown()` (`markdown_report.py`)
+- Poster layout lives in `render_poster_svg()` (`poster.py`) and its `_header_svg` / `_row_svg` / `_panel_svg` helpers; accent colors in `SECTION_ACCENTS`, icons in `_ICON_PATHS`
+- Data models and the digest JSON contract live in `models.py`

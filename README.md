@@ -6,7 +6,7 @@
 - **国际热点**：联合早报·国际（RSS）
 - **GitHub 热门**：Trending 按语言分类
 
-脚本负责采集和输出；**总结与翻译由运行该技能的 AI 完成**，脚本不调用任何大模型接口。采集与 Markdown 只用标准库，PNG 由程序生成 SVG 后经 CairoSVG 栅格化。
+脚本负责采集和输出；**总结与翻译由运行该技能的 AI 完成**，脚本不调用任何大模型接口。采集与 Markdown 只用标准库，PNG 由程序生成 SVG 后交给宿主回调栅格化。
 
 ## 效果预览
 
@@ -43,9 +43,12 @@ Markdown（`-f md`）：
 daily-report-skill/
 ├── SKILL.md                 # 技能定义：流程 + AI 总结契约
 ├── README.md                # 本文件
-├── requirements.txt         # cairosvg（PNG 依赖）
+├── ruff.toml                # lint 配置
+├── pyrightconfig.json       # 类型检查配置
 ├── docs/project-facts.md    # 项目事实：命令、门禁、环境
-├── scripts/daily-report.py  # 采集 / 校验 / Markdown / SVG 海报 / CairoSVG
+├── scripts/
+│   ├── daily-report.py      # 命令行入口
+│   └── daily_report/        # 实现包：models / sources / collect / markdown_report / text_layout / poster / cli
 └── out/                     # 生成物（raw / digest / md / svg / png），git 忽略
 ```
 
@@ -67,15 +70,35 @@ python3 scripts/daily-report.py collect
 ### 3. 输出
 
 ```bash
-python3 scripts/daily-report.py render out/digest-2026-12-06.json          # 科技感 PNG（默认）
-python3 scripts/daily-report.py render out/digest-2026-12-06.json -f png   # 同上
-python3 scripts/daily-report.py render out/digest-2026-12-06.json -f md    # Markdown
+# 在 wxpilot 中（默认 PNG，走宿主 sb_render_poster 回调并发送图片）
+python3 scripts/daily-report.py render '<digest JSON>'
+# 或输出 Markdown
+python3 scripts/daily-report.py render '<digest JSON>' -f md --stdout
 ```
 
-- `png` → `out/daily-report-2026-12-06.png`：1080px 宽的全页长图，直接发微信群；同目录保留同名 `.svg`，方便调样式或重新栅格化。
-- `md` → `out/daily-report-2026-12-06.md`：通用 Markdown，可推到其他渠道或存档。
+- `png` → 由宿主渲染成 1080px 长图并直接发出，不写本地文件。
+- `md` → 可通过 `--stdout` 打印 Markdown，也可用 `-f md --out-dir out` 写入本地文件。
 
 `render` 也接受 `raw-*.json`，用于跳过 AI 步骤做样式自检。
+
+### 在沙盒里运行（无第三方包、技能目录只读）
+
+wxpilot 的 eryx 这类沙盒只有 CPython 标准库：没有 pip / `site-packages`，也不能加载原生 libcairo。PNG 由 wxpilot 宿主注入的异步回调 `sb_render_poster(svg, name)` 用 resvg 栅格化并直接交给微信发送，脚本自动检测，不需要安装任何第三方包，也不需要写 `out/`：
+
+```bash
+# 1. 采集，raw JSON 直接打到 stdout（不写文件）
+python3 scripts/daily-report.py collect --stdout
+
+# 2. AI 总结出 digest JSON 字符串
+
+# 3. 默认渲染 PNG：沙盒里走 sb_render_poster 回调，打印回调 JSON 元数据
+python3 scripts/daily-report.py render '<digest JSON>'
+
+# 或直接输出 Markdown 到 stdout（json 参数支持文件路径或 { 开头的 JSON 文本）
+python3 scripts/daily-report.py render '<digest JSON>' -f md --stdout
+```
+
+PNG 输出依赖宿主提供的 `sb_render_poster` 回调；`--stdout` 只支持 `-f md`。
 
 ### 定时运行（每天 08:00，东八区）
 
@@ -88,36 +111,20 @@ python3 scripts/daily-report.py render out/digest-2026-12-06.json -f md    # Mar
 ## 运行要求
 
 - Python 3.9+
-- `collect` / `-f md` 只用标准库
-- 默认的 PNG 输出需要 [CairoSVG](https://cairosvg.org/) 与系统 libcairo：
-
-```bash
-python3 -m pip install -r requirements.txt   # cairosvg
-brew install cairo                           # macOS 需要 libcairo
-```
-
-如果 Python 是系统/uv 管理环境，建议先建虚拟环境：
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python scripts/daily-report.py render out/digest-2026-12-06.json
-```
-
-脚本会自动探测 macOS 上 Homebrew 的 libcairo；不需要浏览器或 Node.js。
-
+- `collect` / SVG 生成 / `-f md` 只用标准库
+- PNG 输出需要 wxpilot 宿主提供的 `sb_render_poster` 回调，不需要安装任何第三方包
 - 需要一个 AI（agent）做第 2 步的总结/翻译
 
 ## 性能
 
 - 采集 3 个源并发进行，约 1~3 秒
 - SVG 生成是纯字符串拼接，毫秒级
-- CairoSVG 栅格化约 1 秒
+- 宿主栅格化约 1 秒
 - 一天 24~32 条的长图为 1080×约 5100px
 
 ## 自定义
 
-各板块条数在 `collect()` 里改：
+各板块条数在 `scripts/daily_report/collect.py` 的 `collect()` 里改：
 
 ```python
 china  = get_china_hot(8)             # 国内热点
@@ -125,6 +132,7 @@ world  = get_world_hot(6)             # 国际热点
 github = get_github_trending(10)      # GitHub 热门
 ```
 
-- 换源：改 `CHINA_HOT_FEED` / `WORLD_HOT_FEED`（AnyFeeder 上任意 RSS 地址）
-- Markdown 版式：`render_markdown()`
-- 海报版式：`render_poster_svg()` 及各 `_header_svg` / `_row_svg` / `_panel_svg`；栏目配色在 `SECTION_ACCENTS`，图标在 `_ICON_PATHS`
+- 换源：改 `scripts/daily_report/sources.py` 里的 `CHINA_HOT_FEED` / `WORLD_HOT_FEED`（AnyFeeder 上任意 RSS 地址）
+- Markdown 版式：`scripts/daily_report/markdown_report.py` 的 `render_markdown()`
+- 海报版式：`scripts/daily_report/poster.py` 的 `render_poster_svg()` 及各 `_header_svg` / `_row_svg` / `_panel_svg`；栏目配色在 `SECTION_ACCENTS`，图标在 `_ICON_PATHS`
+- 数据模型与 JSON 契约：`scripts/daily_report/models.py`
