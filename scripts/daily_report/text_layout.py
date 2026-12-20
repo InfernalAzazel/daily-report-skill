@@ -1,7 +1,7 @@
 """纯 Python 文字度量与换行：生成 SVG 不再依赖 cairo。
 
 宽度按字体类别、字重和 East Asian Width 近似，足够做换行和卡片布局；
-真正的栅格化由宿主回调完成。
+真正的栅格化由 Chromium 无头截图完成。
 """
 
 from __future__ import annotations

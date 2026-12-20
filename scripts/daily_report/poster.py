@@ -1,4 +1,4 @@
-"""渲染：1080px 科技感 SVG 海报；PNG 由宿主回调栅格化。"""
+"""渲染：1080px 科技感 SVG 海报；PNG 由 Chromium 无头截图栅格化。"""
 
 from __future__ import annotations
 

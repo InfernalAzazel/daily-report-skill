@@ -3,57 +3,102 @@
 from __future__ import annotations
 
 import argparse
-import builtins
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
-from collections.abc import Awaitable, Sequence
-from typing import Protocol, cast
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
 
 from .collect import collect
 from .markdown_report import render_markdown
 from .models import Report, report_from_dict, report_to_dict
 from .poster import render_poster_svg
 
+_FONT_FALLBACKS = (
+    (
+        'font-family="PingFang SC"',
+        'font-family="PingFang SC, Noto Sans CJK SC, Noto Sans SC, Hiragino Sans GB, Microsoft YaHei, sans-serif"',
+    ),
+    (
+        'font-family="SF Pro Display"',
+        'font-family="SF Pro Display, Noto Sans CJK SC, Noto Sans SC, Segoe UI, Helvetica Neue, Arial, sans-serif"',
+    ),
+    (
+        'font-family="Menlo"',
+        'font-family="Menlo, Noto Sans Mono CJK SC, Consolas, DejaVu Sans Mono, monospace"',
+    ),
+)
+_SVG_SIZE = re.compile(r'<svg[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"')
 
-class PosterRenderer(Protocol):
-    """wxpilot 宿主注入的异步回调。"""
 
-    def __call__(
-        self, *, svg: str, name: str | None = None
-    ) -> Awaitable[object]:
-        ...
+def _default_scratch_dir() -> str:
+    return "out"
 
 
-def _poster_callback() -> PosterRenderer | None:
-    candidate: object = getattr(builtins, "sb_render_poster", None)
-    if callable(candidate):
-        return cast(PosterRenderer, candidate)
-    return None
+def _default_output_dir() -> str:
+    # 沙盒里只有当前目录的 output/ 会被收集发送；本机沿用 out/。
+    return "output" if os.environ.get("WXPILOT_SKILL_DIR") else "out"
+
+
+def _chromium() -> str:
+    for name in ("chromium", "chromium-browser", "google-chrome"):
+        path = shutil.which(name)
+        if path:
+            return path
+    raise RuntimeError("没有找到 Chromium，无法渲染 PNG 海报")
+
+
+def _font_fallbacks(svg: str) -> str:
+    for source, target in _FONT_FALLBACKS:
+        svg = svg.replace(source, target)
+    return svg
+
+
+def _render_png(svg: str, path: str) -> None:
+    match = _SVG_SIZE.search(svg)
+    if not match:
+        raise ValueError("SVG 缺少明确的宽高")
+    width = round(float(match.group(1)))
+    height = round(float(match.group(2)))
+    chromium = _chromium()
+    target = os.path.abspath(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        svg_path = Path(tmp) / "poster.svg"
+        svg_path.write_text(_font_fallbacks(svg), encoding="utf-8")
+        subprocess.run(
+            [
+                chromium,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                f"--window-size={width},{height}",
+                f"--screenshot={target}",
+                svg_path.as_uri(),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 async def write_outputs(report: Report, fmt: str, out_dir: str) -> list[str]:
     base = os.path.join(out_dir, "daily-report-" + report.date)
-
+    os.makedirs(out_dir, exist_ok=True)
     if fmt == "md":
-        os.makedirs(out_dir, exist_ok=True)
         path = base + ".md"
         with open(path, "w", encoding="utf-8") as f:
             f.write(render_markdown(report) + "\n")
-    elif fmt == "png":
-        renderer = _poster_callback()
-        if renderer is None:
-            raise RuntimeError("当前环境不支持图片渲染：请在 wxpilot 中运行该技能")
-        svg_text = render_poster_svg(report)
-        result = await renderer(
-            svg=svg_text, name=f"daily-report-{report.date}.png"
-        )
-        print(json.dumps(result, ensure_ascii=False))
-        return []
-    else:
-        raise ValueError(f"未知输出格式：{fmt}")
-
-    return [path]
+        return [path]
+    if fmt == "png":
+        path = base + ".png"
+        _render_png(render_poster_svg(report), path)
+        return [path]
+    raise ValueError(f"未知输出格式：{fmt}")
 
 
 def cmd_collect(out_dir: str, to_stdout: bool = False) -> None:
@@ -74,7 +119,7 @@ async def cmd_render(json_input: str, fmt: str, out_dir: str, to_stdout: bool = 
     report = report_from_dict(_load_json(json_input))
     if to_stdout:
         if fmt != "md":
-            raise ValueError("--stdout 只支持 -f md；PNG 需要通过宿主回调渲染并发送")
+            raise ValueError("--stdout 只支持 -f md")
         print(render_markdown(report))
         return
     for path in await write_outputs(report, fmt, out_dir):
@@ -82,7 +127,7 @@ async def cmd_render(json_input: str, fmt: str, out_dir: str, to_stdout: bool = 
 
 
 def _load_json(value: str) -> object:
-    """`json` 参数既可以是文件路径，也可以是直接传入的 JSON 文本（沙盒里无法写文件）。"""
+    """`json` 参数既可以是文件路径，也可以是直接传入的 JSON 文本。"""
     if value.lstrip().startswith("{"):
         return json.loads(value)
     with open(value, encoding="utf-8") as f:
@@ -94,7 +139,7 @@ async def main(argv: Sequence[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command")
 
     p_collect = sub.add_parser("collect", help="抓取各资讯源，输出待总结的 JSON")
-    p_collect.add_argument("--out-dir", default="out", help="输出目录（默认 out/）")
+    p_collect.add_argument("--out-dir", default=_default_scratch_dir(), help="输出目录（默认 out/）")
     p_collect.add_argument("--stdout", action="store_true", help="只把 JSON 打印到 stdout，不写文件")
 
     p_render = sub.add_parser("render", help="用总结后的 JSON 渲染报告")
@@ -106,7 +151,7 @@ async def main(argv: Sequence[str] | None = None) -> None:
         default="png",
         help="png = 科技感海报（默认），md = Markdown",
     )
-    p_render.add_argument("--out-dir", default="out", help="输出目录（默认 out/）")
+    p_render.add_argument("--out-dir", default=_default_output_dir(), help="输出目录（本机默认 out/，沙盒默认 output/）")
     p_render.add_argument(
         "--stdout",
         action="store_true",
