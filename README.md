@@ -14,7 +14,7 @@
 
 - 浅色 HUD 风格：白卡、渐变日期、扫描雷达、网格底纹、栏目配色、编号卡片、页脚条码
 - 国内热点用玫红、国际热点用天蓝、GitHub 用紫色；GitHub 条目按语言打标签
-- PNG 默认写入 `out/daily-report-YYYY-MM-DD.png`；在 wxpilot 沙盒中写到 `output/` 并自动作为附件发送
+- PNG 默认写入 `output/daily-report-YYYY-MM-DD.png`；在 wxpilot 沙盒中会自动作为附件发送
 
 Markdown（`-f md`）：
 
@@ -49,7 +49,7 @@ daily-report-skill/
 ├── scripts/
 │   ├── daily-report.py      # 命令行入口
 │   └── daily_report/        # 实现包：models / sources / collect / markdown_report / text_layout / poster / cli
-└── out/                     # 本机生成物（raw / digest / png / md），git 忽略
+└── output/                  # render 产物（png / md），git 忽略
 ```
 
 ## 使用方式
@@ -60,7 +60,7 @@ daily-report-skill/
 
 ```bash
 python3 scripts/daily-report.py collect
-# -> out/raw-2026-12-06.json（约 24 条，原语言）
+# 原始 JSON 写到系统临时目录 daily-report/raw-YYYY-MM-DD.json，并打印路径（也可加 --stdout 直接打印）
 ```
 
 ### 2. 交给 AI 总结
@@ -70,20 +70,20 @@ python3 scripts/daily-report.py collect
 ### 3. 输出
 
 ```bash
-# 本机运行（默认 PNG，写入 out/）
+# 本机运行（默认 PNG，写入 output/）
 python3 scripts/daily-report.py render '<digest JSON>'
 # 或输出 Markdown 到 stdout
 python3 scripts/daily-report.py render '<digest JSON>' -f md --stdout
 ```
 
-- `png` → 用 Chromium 无头截图成 1080px 长图，本机默认写入 `out/`；wxpilot 沙盒里默认写入 `output/` 并自动作为附件发送。
-- `md` → 可通过 `--stdout` 打印 Markdown，也可用 `-f md --out-dir out` 写入本地文件。
+- `png` → 用 Chromium 无头截图成 1080px 长图，默认写入 `output/`；在 wxpilot 沙盒里会自动作为附件发送。
+- `md` → 可通过 `--stdout` 打印 Markdown，也可用 `-f md` 写入 `output/` 下的文件。
 
 `render` 也接受 `raw-*.json`，用于跳过 AI 步骤做样式自检。
 
 ### 在沙盒里运行（完整 Python + Chromium、技能目录只读）
 
-wxpilot 的 Docker 沙盒自带完整的 Python 3.12 和 Chromium。工作目录是 `/workspace`，技能目录只读挂载在 `/skills/daily-report`（环境变量 `WXPILOT_SKILL_DIR`）；`collect` 的中间文件默认写到 `out/`，`render` 的产物默认写到 `output/`，运行结束后 `output/` 里的普通文件会自动作为附件发送：
+wxpilot 的 Docker 沙盒自带完整的 Python 3.12 和 Chromium。工作目录是 `/workspace`，技能目录只读挂载在 `/skills/daily-report`（环境变量 `WXPILOT_SKILL_DIR`）；`collect` 的中间文件默认写到临时目录，`render` 的产物默认写到 `output/`，运行结束后 `output/` 里的普通文件会自动作为附件发送：
 
 ```bash
 # 1. 采集，raw JSON 直接打到 stdout（不写文件）
@@ -106,7 +106,7 @@ python3 "$WXPILOT_SKILL_DIR/scripts/daily-report.py" render '<digest JSON>' -f m
 0 8 * * * cd /path/to/daily-report-skill && python3 scripts/daily-report.py collect
 ```
 
-采集后由 agent 读 `out/raw-*.json` 写 `out/digest-*.json`，再执行 `render …`（本机默认输出 PNG 到 `out/`）。
+采集后由 agent 读 `raw-*.json`（`collect` 打印的临时路径），生成 digest JSON（可存临时文件或直接内联），再执行 `render …`（默认输出 PNG 到 `output/`）。
 
 ## 运行要求
 

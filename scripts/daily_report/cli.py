@@ -36,12 +36,11 @@ _SVG_SIZE = re.compile(r'<svg[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"')
 
 
 def _default_scratch_dir() -> str:
-    return "out"
+    return os.path.join(tempfile.gettempdir(), "daily-report")
 
 
 def _default_output_dir() -> str:
-    # 沙盒里只有当前目录的 output/ 会被收集发送；本机沿用 out/。
-    return "output" if os.environ.get("WXPILOT_SKILL_DIR") else "out"
+    return "output"
 
 
 def _chromium() -> str:
@@ -139,7 +138,7 @@ async def main(argv: Sequence[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command")
 
     p_collect = sub.add_parser("collect", help="抓取各资讯源，输出待总结的 JSON")
-    p_collect.add_argument("--out-dir", default=_default_scratch_dir(), help="输出目录（默认 out/）")
+    p_collect.add_argument("--out-dir", default=_default_scratch_dir(), help="中间文件输出目录（默认系统临时目录）")
     p_collect.add_argument("--stdout", action="store_true", help="只把 JSON 打印到 stdout，不写文件")
 
     p_render = sub.add_parser("render", help="用总结后的 JSON 渲染报告")
@@ -151,7 +150,7 @@ async def main(argv: Sequence[str] | None = None) -> None:
         default="png",
         help="png = 科技感海报（默认），md = Markdown",
     )
-    p_render.add_argument("--out-dir", default=_default_output_dir(), help="输出目录（本机默认 out/，沙盒默认 output/）")
+    p_render.add_argument("--out-dir", default=_default_output_dir(), help="输出目录（默认 output/）")
     p_render.add_argument(
         "--stdout",
         action="store_true",
